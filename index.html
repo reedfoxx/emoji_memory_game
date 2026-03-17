@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Emoji Memory Game</title>
+    <style>
+        :root {
+            --bg: #0f172a;
+            --card-bg: rgba(255, 255, 255, 0.1);
+            --accent: #38bdf8;
+            --success: #4ade80;
+        }
+
+        body {
+            font-family: 'Segoe UI', sans-serif;
+            background: var(--bg);
+            color: white;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            min-height: 100vh;
+            margin: 0;
+            padding: 10px;
+            overflow-x: hidden;
+            box-sizing: border-box;
+        }
+
+        h1 {
+            margin: 10px 0;
+            font-size: 28px;
+            text-align: center;
+        }
+
+        .controls {
+            margin-bottom: 15px;
+            text-align: center;
+            display: flex;
+            gap: 10px;
+            flex-wrap: wrap;
+            justify-content: center;
+        }
+
+        select, button {
+            padding: 12px 20px;
+            font-size: 16px;
+            cursor: pointer;
+            border-radius: 8px;
+            border: none;
+            outline: none;
+        }
+
+        select {
+            background: var(--card-bg);
+            color: white;
+            border: 1px solid rgba(255,255,255,0.2);
+        }
+
+        select option { color: black; }
+
+        button {
+            background: var(--accent);
+            color: white;
+            font-weight: bold;
+            transition: transform 0.2s, opacity 0.2s;
+            box-shadow: 0 4px 15px rgba(56, 189, 248, 0.4);
+        }
+
+        button:active { transform: scale(0.95); }
+
+        #timer {
+            font-size: 22px;
+            margin-bottom: 15px;
+            color: var(--accent);
+            height: 30px;
+            font-weight: bold;
+            text-align: center;
+        }
+
+        /* Игровое поле */
+        .grid {
+            display: grid;
+            gap: 10px;
+            background: var(--card-bg);
+            padding: 15px;
+            border-radius: 15px;
+            backdrop-filter: blur(10px);
+            border: 1px solid rgba(255,255,255,0.1);
+            box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+            width: 100%;
+            max-width: 400px;
+        }
+
+        .cell {
+            width: 100%;
+            aspect-ratio: 1 / 1;
+            background: rgba(255,255,255,0.05);
+            border: 2px dashed rgba(255,255,255,0.2);
+            border-radius: 12px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: clamp(30px, 8vw, 50px);
+            transition: background 0.3s, border-color 0.3s;
+            box-sizing: border-box;
+        }
+
+        .cell.over {
+            background: rgba(56, 189, 248, 0.3);
+            border-color: var(--accent);
+        }
+
+        /* Эмодзи */
+        .emoji {
+            cursor: grab;
+            user-select: none;
+            touch-action: none;
+            transition: transform 0.2s;
+            animation: fadeIn 0.5s ease;
+            z-index: 10;
+        }
+
+        .emoji:active { cursor: grabbing; transform: scale(1.1); }
+
+        /* Корзина для эмодзи */
+        .emoji-bank {
+            margin-top: 20px;
+            display: flex;
+            gap: 10px;
+            min-height: 80px;
+            padding: 15px;
+            background: rgba(0,0,0,0.4);
+            border-radius: 12px;
+            flex-wrap: wrap;
+            justify-content: center;
+            align-items: center;
+            width: 100%;
+            max-width: 400px;
+            border: 1px dashed rgba(255,255,255,0.1);
+            box-sizing: border-box;
+        }
+
+        .emoji-bank.over {
+            background: rgba(255,255,255,0.1);
+        }
+
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(10px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+
+        @keyframes successPop {
+            0% { transform: scale(1); }
+            50% { transform: scale(1.3); filter: drop-shadow(0 0 10px var(--success)); }
+            100% { transform: scale(1); }
+        }
+
+        .correct { animation: successPop 0.5s ease; pointer-events: none; }
+    </style>
+</head>
+<body>
+
+    <h1>Memory Emoji 🧠</h1>
+
+    <div class="controls">
+        <select id="gridSize">
+            <option value="2">Поле 2x2</option>
+            <option value="3" selected>Поле 3x3</option>
+            <option value="2x3">Поле 2x3</option>
+        </select>
+        <button onclick="startGame()">Почати гру</button>
+    </div>
+
+    <div id="timer">Тисни "Почати гру"</div>
+    <div id="grid" class="grid"></div>
+    <div id="bank" class="emoji-bank"></div>
+
+    <script>
+        const emojisPool = ['🍎', '🚀', '🐱', '💎', '🍕', '🌈', '🍦', '🎸', '👾', '🦊', '🍀', '🏀', '🍉', '🎨', '🧩', '🌟', '🎈', '🍔'];
+        
+        let gameState = { 
+            originalOrder: [], 
+            totalCells: 9, 
+            isMemorizing: false, 
+            timer: null 
+        };
+
+        const gridEl = document.getElementById('grid');
+        const bankEl = document.getElementById('bank');
+        const timerEl = document.getElementById('timer');
+
+        function startGame() {
+            clearInterval(gameState.timer);
+            const sizeVal = document.getElementById('gridSize').value;
+            
+            let cols, rows;
+            
+            if (sizeVal.includes('x')) {
+                const parts = sizeVal.split('x');
+                rows = parseInt(parts[0]);
+                cols = parseInt(parts[1]);
+            } else {
+                cols = parseInt(sizeVal);
+                rows = cols;
+            }
+            
+            gameState.totalCells = cols * rows;
+            gameState.originalOrder = [];
+            gridEl.innerHTML = '';
+            bankEl.innerHTML = '';
+            
+            gridEl.style.gridTemplateColumns = `repeat(${cols}, 1fr)`;
+            
+            const selectedEmojis = [...emojisPool].sort(() => 0.5 - Math.random()).slice(0, gameState.totalCells);
+            
+            selectedEmojis.forEach((emoji, index) => {
+                const cell = document.createElement('div');
+                cell.className = 'cell';
+                cell.dataset.index = index;
+                
+                const emojiSpan = document.createElement('span');
+                emojiSpan.className = 'emoji';
+                emojiSpan.textContent = emoji;
+                emojiSpan.id = `emoji-${index}`;
+                
+                cell.appendChild(emojiSpan);
+                gridEl.appendChild(cell);
+                gameState.originalOrder.push(emoji);
+            });
+
+            startMemorizePhase();
+        }
+
+        function startMemorizePhase() {
+            let timeLeft = 10;
+            gameState.isMemorizing = true;
+            timerEl.style.color = "var(--accent)";
+            timerEl.textContent = `Запам'ятай: ${timeLeft}с`;
+
+            gameState.timer = setInterval(() => {
+                timeLeft--;
+                timerEl.textContent = `Запам'ятай: ${timeLeft}с`;
+                if (timeLeft <= 0) {
+                    clearInterval(gameState.timer);
+                    startPlayPhase();
+                }
+            }, 1000);
+        }
+
+        function startPlayPhase() {
+            gameState.isMemorizing = false;
+            timerEl.textContent = "Поверни їх на свої місця!";
+            
+            const emojiElements = Array.from(document.querySelectorAll('.emoji'));
+            
+            emojiElements.sort(() => 0.5 - Math.random()).forEach(el => {
+                makeDraggable(el);
+                bankEl.appendChild(el);
+            });
+
+            document.querySelectorAll('.cell, .emoji-bank').forEach(zone => {
+                zone.addEventListener('dragover', e => {
+                    e.preventDefault();
+                    zone.classList.add('over');
+                });
+                zone.addEventListener('dragleave', e => zone.classList.remove('over'));
+                zone.addEventListener('drop', handleDrop);
+            });
+        }
+
+        function makeDraggable(el) {
+            el.setAttribute('draggable', true);
+            el.addEventListener('dragstart', handleDragStart);
+            
+            el.addEventListener('touchstart', handleTouchStart, {passive: false});
+            el.addEventListener('touchmove', handleTouchMove, {passive: false});
+            el.addEventListener('touchend', handleTouchEnd);
+        }
+
+        function handleDragStart(e) {
+            e.dataTransfer.setData('text/plain', e.target.id);
+        }
+
+        function handleDrop(e) {
+            e.preventDefault();
+            const dropZone = e.target.closest('.cell') || e.target.closest('.emoji-bank');
+            if (dropZone) dropZone.classList.remove('over');
+            
+            const emojiId = e.dataTransfer.getData('text/plain');
+            const emojiEl = document.getElementById(emojiId);
+            
+            placeEmoji(emojiEl, dropZone);
+        }
+
+        let touchClone = null;
+        let currentTouchSource = null;
+
+        function handleTouchStart(e) {
+            if (gameState.isMemorizing) return;
+            currentTouchSource = e.target;
+            
+            const rect = currentTouchSource.getBoundingClientRect();
+            touchClone = currentTouchSource.cloneNode(true);
+            touchClone.style.position = 'fixed';
+            touchClone.style.left = rect.left + 'px';
+            touchClone.style.top = rect.top + 'px';
+            touchClone.style.margin = '0';
+            touchClone.style.pointerEvents = 'none'; 
+            touchClone.style.zIndex = '9999';
+            touchClone.style.opacity = '0.8';
+            
+            document.body.appendChild(touchClone);
+            currentTouchSource.style.opacity = '0.3';
+        }
+
+        function handleTouchMove(e) {
+            if (!touchClone) return;
+            e.preventDefault(); 
+            const touch = e.touches[0];
+            
+            touchClone.style.left = (touch.clientX - touchClone.offsetWidth / 2) + 'px';
+            touchClone.style.top = (touch.clientY - touchClone.offsetHeight / 2) + 'px';
+            
+            const elemBelow = document.elementFromPoint(touch.clientX, touch.clientY);
+            document.querySelectorAll('.cell, .emoji-bank').forEach(z => z.classList.remove('over'));
+            
+            if (elemBelow) {
+                const zone = elemBelow.closest('.cell') || elemBelow.closest('.emoji-bank');
+                if (zone) zone.classList.add('over');
+            }
+        }
+
+        function handleTouchEnd(e) {
+            if (!touchClone) return;
+            const touch = e.changedTouches[0];
+            const elemBelow = document.elementFromPoint(touch.clientX, touch.clientY);
+            
+            touchClone.remove();
+            touchClone = null;
+            currentTouchSource.style.opacity = '1';
+            
+            document.querySelectorAll('.cell, .emoji-bank').forEach(z => z.classList.remove('over'));
+            
+            const dropZone = elemBelow ? (elemBelow.closest('.cell') || elemBelow.closest('.emoji-bank')) : null;
+            placeEmoji(currentTouchSource, dropZone);
+            currentTouchSource = null;
+        }
+
+        function placeEmoji(emojiEl, dropZone) {
+            if (!dropZone || !emojiEl) return;
+
+            if (dropZone.classList.contains('cell') && dropZone.children.length === 0) {
+                dropZone.appendChild(emojiEl);
+                checkWin();
+            } 
+            else if (dropZone.classList.contains('emoji-bank')) {
+                dropZone.appendChild(emojiEl);
+            }
+            else if (dropZone.classList.contains('cell') && dropZone.children.length > 0) {
+                bankEl.appendChild(emojiEl);
+            }
+        }
+
+        function checkWin() {
+            const cells = document.querySelectorAll('.cell');
+            let placedCount = 0;
+            let correctCount = 0;
+
+            cells.forEach((cell, index) => {
+                if (cell.children.length > 0) {
+                    placedCount++;
+                    if (cell.firstChild.textContent === gameState.originalOrder[index]) {
+                        correctCount++;
+                    }
+                }
+            });
+
+            if (placedCount === gameState.totalCells) {
+                if (correctCount === placedCount) {
+                    timerEl.style.color = "var(--success)";
+                    timerEl.textContent = "🎉 Победа! Великолепная память!";
+                    
+                    document.querySelectorAll('.emoji').forEach(e => e.classList.add('correct'));
+                } else {
+                    timerEl.style.color = "#ef4444";
+                    timerEl.textContent = `Ошибок: ${placedCount - correctCount}. Поменяй местами!`;
+                }
+            } else {
+                timerEl.style.color = "var(--accent)";
+                timerEl.textContent = "Расставляй эмодзи...";
+            }
+        }
+    </script>
+</body>
+</html>
